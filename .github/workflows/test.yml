@@ -1,9 +1,10 @@
 # The repository's gate and its specs. A push to main and each pull request start it, and nothing
 # else does. The job checks out the commit with no credential kept, installs pnpm at package.json's
 # packageManager and Node 24.21.0, makes the environment pnpm-lock.yaml pins with no cache, runs
-# scripts/gates.sh (formatted and typechecked), then the specs with pnpm test. It only reads the
-# repository: a token that reads its contents alone, no secret, no environment, and nothing is
-# published or uploaded. Each action is pinned by its commit, its version beside it.
+# scripts/gates.sh (formatted, typechecked and the publish script read by bash), then the specs
+# with pnpm test. It only reads the repository: a token that reads its contents alone, no secret,
+# no environment, and nothing is published or uploaded. Each action is pinned by its commit, its
+# version beside it.
 name: test
 
 on:
