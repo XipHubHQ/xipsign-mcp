@@ -2,47 +2,46 @@
 #
 # Refuse a push that carries a key.
 #
-# Before a push leaves the machine, gitleaks reads what it carries that the remote's own branches, as last fetched,
-# don't hold: each commit's patch, a merge's own lines among them, each commit's message, and the message of each
-# annotated tag it carries. A commit another remote holds is read all the same, since that remote's main may allow
-# what this one's doesn't. A ref that names a blob or a tree, itself or through its tags, is refused, since git's
-# walk of commits never lists what it carries. The push stops on a find, and it stops where
-# gitleaks is missing, isn't the version main pins, or doesn't finish its scan, so a key typed into a change by
-# mistake never reaches GitHub, whose history here is never rewritten. Its message never shows the key.
+# Before a push leaves this machine, gitleaks reads what it carries that the remote's own branches, as last
+# fetched, don't hold: each commit's patch, a merge's own lines among them, each commit's message, and the message
+# of each annotated tag. The push stops on a find, and it stops where gitleaks is missing, isn't the version this
+# repository pins, or doesn't finish its scan, so a key typed into a change by mistake never reaches the remote,
+# whose history is never rewritten. Its message never shows the key.
 #
-# The allow-list and the pin are main's: .gitleaks.toml and .gitleaks-version are read from the main of the remote
-# the push goes to, as last fetched, never from the worktree or the commits the push carries, so no push allows its
-# own key or picks its own scanner. git runs the hook the worktree holds, so this holds for a branch once it has
-# taken this file in (below). The push is refused where it names a URL rather than a remote, where that remote's
-# main isn't fetched here, unless the remote holds no branch at all (below), or where either file can't be read from
-# it. A false find's line goes on the allow-list through review first, in a pull request of its own merged to main,
-# and the push that was refused goes once main has been fetched.
+# The allow-list and the pin are the remote main's: .gitleaks.toml and .gitleaks-version are read from the main of
+# the remote the push goes to, as last fetched, never from the working copy or from the commits the push carries,
+# so no push allows its own key or picks its own scanner. The push is refused where it names a URL rather than a
+# remote, or where that remote's main isn't fetched here. A false find's line goes on the allow-list through
+# review first, in a pull request of its own merged to main, and the push that was refused goes once main has been
+# fetched.
 #
-# Two exceptions, while main doesn't carry this file yet: where the remote holds no branch at all, as a new
-# repository holds none, so there's no main to fetch, which git ls-remote asks the remote itself; and where the
-# remote's main, as last fetched, doesn't carry this hook. Either way there's no allow-list or pin, so the push is
-# scanned by gitleaks' own rules alone, with nothing allowed, and the worktree's .gitleaks-version stands in as the
-# pin, since a pin allows nothing. No push is then scanned under an allow-list its own branch wrote, the introducing
-# push included. The push says so. Once main carries the hook, both are gone.
+# The one push with no main to read them from is the push that creates it, and it carries main alone. There's no
+# allow-list or pin, so the push is scanned by gitleaks' own rules alone, with nothing allowed, and the working
+# copy's .gitleaks-version stands in as the pin, since a pin allows nothing. No push is then scanned under an
+# allow-list its own commits wrote. The push says so. A find on it can't be allowed, so its refusal says to create
+# main with the key-scan files alone first. Before the scan, the commit that creates main must hold both files, pin
+# the version the working copy pins, and hold an allow-list gitleaks can load, since every later push reads them from
+# main; none of these checks judges what the push carries.
 #
-# gitleaks' own rules, which the allow-list extends, skip every path that holds gitleaks.toml, so each such file a
-# pushed commit adds or changes, a merge's own resolution among them, is scanned again by its content alone, under
-# a neutral name, with gitleaks' own rules and none of the allow-list's allowances.
+# gitleaks' own rules skip every path that holds gitleaks.toml, so each such file a pushed commit adds or changes
+# is scanned again by its content alone, under a neutral name, with gitleaks' own rules and none of the
+# allow-list's allowances.
 #
-# The scanner isn't fetched here: it goes on a machine by its owner's own line, as one file on the PATH, at the
-# version main's .gitleaks-version names. The push is refused while a .gitleaksignore is at the root, since gitleaks
-# would read it whatever --gitleaks-ignore-path names, and the scan ignores gitleaks:allow comments.
+# The scanner isn't fetched here: it goes on a machine as one file on the PATH, at the version .gitleaks-version
+# names. The push is refused while a .gitleaksignore is at the root, since gitleaks would read it, and the scan
+# ignores gitleaks:allow comments.
 #
-# git log's --text and --no-textconv read a file a .gitattributes marks -diff or binary as the text it is, and
-# --remerge-diff shows what a merge changed itself, so neither hides a key from the scan.
-#
-# Activated by core.hooksPath, which package.json's prepare step sets (scripts/install-hooks.mjs), so a fresh
-# clone's install puts it in place. The path is relative, so a branch cut before this file landed runs it only once
-# it takes main in.
+# Activated by core.hooksPath, which the prepare step of the install sets, or, in a tree with no install, the clone
+# it is published from.
 
 set -u
 
 say() { printf 'pre-push: %s\n' "$*" >&2; }
+
+# Whether a commit name is all zeros, as git gives the object of a ref that isn't there.
+is_zero() {
+  case $1 in *[!0]*) return 1 ;; *) return 0 ;; esac
+}
 
 root=$(git rev-parse --show-toplevel) || { say "not in a work tree, so the push is refused."; exit 1; }
 # gitleaks' exit on a find, set by --exit-code: any exit but this one and 0 is a scan that didn't finish.
@@ -57,37 +56,13 @@ if ! git config --get "remote.$remote.url" > /dev/null 2>&1; then
   say "Add the repository as a remote, fetch its main, then push to the remote by its name."
   exit 1
 fi
-tracking=refs/remotes/$remote/main
-main=
-branchless=no
-if ! git check-ref-format "$tracking" || ! main=$(git rev-parse --verify --quiet "$tracking^{commit}"); then
-  main=
-  # A repository that holds no branch yet, as a new one holds none, has no main to fetch, so the remote itself is
-  # asked: git ls-remote answers 2 where it lists no branch, and a branch or no answer refuses the push. Only a name
-  # that makes a ref and isn't an option is asked. It reads nothing from the hook's input, which lists the refs the
-  # loop below scans, and asks no one for a credential, so it can neither take that list nor wait on a prompt.
-  case $remote in
-    -*) ;;
-    *)
-      if git check-ref-format "$tracking"; then
-        GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code --heads "$remote" < /dev/null > /dev/null 2>&1
-        [ $? -eq 2 ] && branchless=yes
-      fi
-      ;;
-  esac
-  if [ "$branchless" = no ]; then
-    say "$remote's main isn't fetched here, so there's no allow-list or pin to scan by, and the push is refused."
-    say "Fetch it, git fetch $remote main, then push again."
-    exit 1
-  fi
-fi
 
 scratch=$(mktemp -d) || { say "no temporary directory for the scan, so the push is refused."; exit 1; }
 trap 'rm -rf "$scratch"' EXIT
 # dash runs no EXIT trap where a signal ends the shell, so a hang-up, an interrupt, a quit, a broken pipe or a
-# termination exits instead: the scratch files, which can hold what a scan just found, go, and the push is refused. A
-# kill can't be trapped, and leaves them in their private directory.
+# termination exits instead: the scratch files, which can hold what a scan just found, go, and the push is refused.
 trap 'exit 1' HUP INT QUIT PIPE TERM
+pushed=$scratch/pushed
 config=$scratch/allow-list.toml
 pin=$scratch/version
 own=$scratch/own-rules.toml
@@ -95,32 +70,66 @@ plain=$scratch/plain
 commits=$scratch/commits
 paths=$scratch/paths
 messages=$scratch/messages
+# The allow-list the push that creates main puts there, a path on that push alone.
+new_list=
 
-# A file as main holds it, never the worktree's copy or a pushed commit's.
+cat > "$pushed" || { say "git gave the hook no refs, so the push is refused."; exit 1; }
+# gitleaks' own rules alone, by a config that extends them and adds nothing: --config comes first in gitleaks'
+# order, so neither GITLEAKS_CONFIG, GITLEAKS_CONFIG_TOML nor a .gitleaks.toml where it scans takes its place.
+printf '[extend]\nuseDefault = true\n' > "$own" && mkdir "$plain" ||
+  { say "no temporary files for the scan, so the push is refused."; exit 1; }
+
+# A file as main holds it, never the working copy's or a pushed commit's.
 from_main() {
   git cat-file blob "$main:$1" > "$2" 2> /dev/null && return
   say "$remote's main, as last fetched, holds no $1 that can be read here, so nothing was scanned and the push is refused."
   say "Fetch it, git fetch $remote main, then push again: a push goes only to a remote whose main holds .gitleaks.toml and .gitleaks-version."
   exit 1
 }
-if [ "$branchless" = no ] && git cat-file -e "$main:.githooks/pre-push" 2> /dev/null; then
+
+tracking=refs/remotes/$remote/main
+if git check-ref-format "$tracking" && main=$(git rev-parse --verify --quiet "$tracking^{commit}"); then
   from_main .gitleaks.toml "$config"
   from_main .gitleaks-version "$pin"
 else
-  # The remote holds no branch, or its main doesn't carry this hook yet, so there's no allow-list or pin. Nothing is
-  # allowed, then: gitleaks' own rules alone scan the push, never the worktree's .gitleaks.toml, which a branch could
-  # write to pass its own key. The worktree's .gitleaks-version, a plain file and never a link, stands in as the pin,
-  # since a pin allows nothing. This lasts until the pull request that brings the hook is merged and fetched.
-  if [ "$branchless" = yes ]; then
-    say "$remote holds no branch yet, so gitleaks' own rules alone scan this push, with nothing allowed, and the worktree's .gitleaks-version is the pin."
-  else
-    say "$remote's main, as last fetched, doesn't carry this hook yet, so gitleaks' own rules alone scan this push, with nothing allowed, and the worktree's .gitleaks-version is the pin."
-  fi
+  # No main here: the push that creates the remote's main goes on, and no other push does. git reports the
+  # remote's own ref for each ref it pushes, all zeros where the remote has none.
+  first=
+  while read -r local_ref local_oid remote_ref remote_oid; do
+    if [ "$remote_ref" != refs/heads/main ] || [ -n "$first" ] || ! is_zero "$remote_oid" || is_zero "$local_oid"; then
+      say "$remote's main isn't fetched here, so there's no allow-list or pin to scan by, and the push is refused."
+      say "Fetch it, git fetch $remote main, then push again. Only the push that creates main goes without it, and it carries main alone."
+      exit 1
+    fi
+    first=$local_oid
+  done < "$pushed"
+  [ -n "$first" ] || exit 0
+  # A find on this push can't be allowed, since no main holds an allow-list yet, so its refusal names the way through.
+  allowing="A find that isn't a key can't be allowed before main exists: create main with a commit of .githooks/pre-push, .gitleaks.toml and .gitleaks-version alone, fetch it, then push the rest, which main's allow-list scans."
+  # The remote has no main yet, so there's no allow-list or pin. Nothing is allowed, then: gitleaks' own rules alone
+  # scan the push, never the working copy's .gitleaks.toml or the one its commit holds, which a commit could write to
+  # pass its own key. The working copy's .gitleaks-version, a plain file and never a link, stands in as the pin, since
+  # a pin allows nothing. Main must start with what every later push reads from it: both files, the pin the working
+  # copy pins, and an allow-list that loads. These checks judge nothing the push carries.
+  say "$remote has no main yet: this push creates it, so gitleaks' own rules alone scan it, with nothing allowed, and the working copy's .gitleaks-version is the pin."
   if [ ! -f "$root/.gitleaks-version" ] || [ -L "$root/.gitleaks-version" ]; then
-    say "the worktree holds no .gitleaks-version as a plain file, so nothing was scanned and the push is refused."
+    say "the working copy holds no .gitleaks-version as a plain file, so nothing was scanned and the push is refused."
     exit 1
   fi
-  printf '[extend]\nuseDefault = true\n' > "$config" && cp "$root/.gitleaks-version" "$pin" ||
+  printf '[extend]\nuseDefault = true\n' > "$config" ||
+    { say "no temporary files for the scan, so the push is refused."; exit 1; }
+  cp "$root/.gitleaks-version" "$pin" 2> /dev/null ||
+    { say "the working copy's .gitleaks-version can't be read, so nothing was scanned and the push is refused."; exit 1; }
+  for file in .gitleaks.toml .gitleaks-version; do
+    [ "$(git cat-file -t "$first:$file" 2> /dev/null)" = blob ] ||
+      { say "the commit that creates main holds no $file as a file, and every later push reads it from main, so the push is refused. Add it to that commit, then push again."; exit 1; }
+  done
+  committed=$(git cat-file blob "$first:.gitleaks-version" | tr -d ' \t\r\n')
+  working=$(tr -d ' \t\r\n' < "$pin")
+  [ "$committed" = "$working" ] ||
+    { say "the commit that creates main pins gitleaks ${committed:-none}, and the working copy pins ${working:-none}, so the push is refused. Commit the working copy's .gitleaks-version, then push again."; exit 1; }
+  new_list=$scratch/new-list.toml
+  git cat-file blob "$first:.gitleaks.toml" > "$new_list" ||
     { say "no temporary files for the scan, so the push is refused."; exit 1; }
 fi
 
@@ -139,14 +148,21 @@ fi
 have=$(gitleaks version 2> /dev/null | tr -d ' \t\r\n')
 have=${have#v}
 if [ "$have" != "$want" ]; then
-  say "gitleaks here is ${have:-of no version}, and $remote's main pins ${want:-none}, so the push is refused. Install gitleaks $want, then push again."
+  say "gitleaks here is ${have:-of no version}, and the pin is ${want:-none}, so the push is refused. Install gitleaks $want, then push again."
   exit 1
 fi
 
-# gitleaks' own rules alone, by a config that extends them and adds nothing: --config comes first in gitleaks'
-# order, so neither GITLEAKS_CONFIG, GITLEAKS_CONFIG_TOML nor a .gitleaks.toml where it scans takes its place.
-printf '[extend]\nuseDefault = true\n' > "$own" && mkdir "$plain" ||
-  { say "no temporary files for the scan, so the push is refused."; exit 1; }
+# The allow-list main will hold is loaded once, by the pinned scanner and with no input: it can hold no find, so it
+# judges nothing this push carries, and a list that won't load is refused before main holds it.
+if [ -n "$new_list" ]; then
+  gitleaks stdin --config "$new_list" --exit-code "$found" --no-banner < /dev/null > "$scratch/loaded" 2>&1
+  code=$?
+  if [ "$code" -ne 0 ]; then
+    cat "$scratch/loaded" >&2
+    say "the .gitleaks.toml of the commit that creates main doesn't load (gitleaks exited $code), and every later push is scanned by it, so the push is refused. Fix it in that commit, then push again."
+    exit 1
+  fi
+fi
 
 # gitleaks by the config named first, reading no .gitleaksignore and no gitleaks:allow comment, each find shown
 # with its value redacted.
@@ -165,7 +181,7 @@ unfinished() {
 refused=0
 while read -r local_ref local_oid remote_ref remote_oid; do
   # A deletion's local object is all zeros: it carries nothing.
-  case $local_oid in *[!0]*) ;; *) continue ;; esac
+  is_zero "$local_oid" && continue
 
   # An annotated tag's message, and that of each tag it names, is read as a commit's is, since git log reads
   # commits alone; and before the count, since a tag on commits the remote holds carries nothing else.
@@ -252,7 +268,7 @@ while read -r local_ref local_oid remote_ref remote_oid; do
       esac
     done < "$paths"
   done < "$commits"
-done
+done < "$pushed"
 
 if [ "$refused" -ne 0 ]; then
   say "a key was found in what this push carries, shown above with its value redacted, so the push is refused."
