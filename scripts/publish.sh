@@ -13,7 +13,7 @@
 #   - the server, which asks a request with no token for one;
 #   - the server's protected resource metadata;
 #   - the site and the icons;
-#   - the public repository, whose README names the server.
+#   - the public repository.
 # - It refuses unless the domain shows the key's proof, and the registry doesn't have this version
 #   yet.
 # - It fetches the registry's own publisher into a folder of its own in /tmp. It runs it only if
@@ -23,6 +23,9 @@
 #   alone, and is never printed or traced.
 # - It reads the listing back from the registry every 5 seconds, for up to 2 minutes.
 # - It signs out and removes the folder on any exit.
+#
+# Before running it, see that the server's tools include start_envelope, which the description
+# names: the server lists its tools only to a request with a token, so this script can't.
 set -euo pipefail
 # Nothing is traced, whatever the caller's shell turned on, so the key never is.
 set +x
@@ -84,8 +87,8 @@ finish() {
   if [ "$signed_in" = yes ]; then
     publisher logout || echo "The publisher couldn't sign out."
   fi
-  command rm -f "$folder/$archive" "$folder/mcp-publisher" "$folder/readme.md" \
-    "$folder/server.json" "$folder/.config/mcp-publisher/token.json"
+  command rm -f "$folder/$archive" "$folder/mcp-publisher" "$folder/server.json" \
+    "$folder/.config/mcp-publisher/token.json"
   for each in "$folder/.config/mcp-publisher" "$folder/.config" "$folder"; do
     if [ -d "$each" ]; then rmdir "$each" || echo "This folder stays: $each"; fi
   done
@@ -122,10 +125,7 @@ remote=$(value 'select(.remotes | length == 1) | .remotes[0]
 metadata=$(value '.remotes[0].url | capture("^(?<origin>https://[^/?#]+)(?<path>[^?#]*)$")
   | .origin + "/.well-known/oauth-protected-resource" + .path' "https server") || exit 1
 website=$(value .websiteUrl "website") || exit 1
-readme=$(value 'select(.repository.source == "github") | .repository.url
-  | capture("^https://github\\.com/(?<repository>[^/]+/[^/]+)$")
-  | "https://raw.githubusercontent.com/" + .repository + "/HEAD/README.md"' \
-  "repository on GitHub") || exit 1
+repository=$(value .repository.url "repository") || exit 1
 echo "Checked: the listing is the pinned one, $name $version."
 
 # What the listing points to. Signed out, the server answers 401 and says where to sign in.
@@ -140,13 +140,7 @@ while IFS= read -r icon; do
   icons=$((icons + 1))
 done < <(HOME=$folder jq -r '.icons[]?.src' "$folder/server.json")
 [ "$icons" -gt 0 ] || refuse "the listing has no icon."
-
-curl -q -s -f -m 20 -o "$folder/readme.md" "$readme" || true
-if ! grep -qF "$remote" "$folder/readme.md" 2> /dev/null; then
-  echo "GitHub can show a change 5 minutes late, so run this again then."
-  refuse "the public repository's README doesn't name the server yet."
-fi
-echo "Checked: the public repository's README names the server."
+answers 200 "$repository"
 
 # The key's proof, asked for as the registry asks: no redirect is followed. Neither half of the key
 # is printed.

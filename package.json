@@ -2,7 +2,7 @@
   "name": "xipsign-mcp",
   "version": "0.0.0",
   "private": true,
-  "homepage": "https://github.com/XipHubHQ/xipsign-mcp#readme",
+  "homepage": "https://github.com/XipHubHQ/xipsign-mcp",
   "bugs": {
     "url": "https://xipsign.com/contact"
   },
@@ -14,7 +14,6 @@
     "name": "XipSign",
     "url": "https://xipsign.com"
   },
-  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.23.0",
   "scripts": {

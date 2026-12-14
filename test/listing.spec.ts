@@ -24,7 +24,6 @@ function read(path: string): Buffer {
 const bytes = read('server.json');
 const listing = JSON.parse(bytes.toString('utf8')) as Listing;
 const script = read('scripts/publish.sh').toString('utf8');
-const readme = read('README.md').toString('utf8');
 const manifest = JSON.parse(read('package.json').toString('utf8')) as { homepage: string };
 
 /** The value the script's one line `<name>=<value>` sets. */
@@ -71,11 +70,7 @@ describe('the listing', () => {
     }
   });
 
-  it('names this repository, whose README names its server', () => {
-    expect(listing.repository).toEqual({
-      url: manifest.homepage.replace(/#readme$/, ''),
-      source: 'github',
-    });
-    expect(readme).toContain(listing.remotes[0]!.url);
+  it('names this repository', () => {
+    expect(listing.repository).toEqual({ url: manifest.homepage, source: 'github' });
   });
 });
