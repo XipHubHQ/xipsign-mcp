@@ -1,0 +1,3 @@
+# A version resolves only once it has been published a day. An install from the frozen lockfile
+# resolves nothing, so it never waits.
+minimumReleaseAge: 1440
