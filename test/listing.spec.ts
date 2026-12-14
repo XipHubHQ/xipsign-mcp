@@ -45,8 +45,9 @@ describe('the listing', () => {
   });
 
   it("keeps its description within the registry's 100 characters", () => {
-    // The registry's server.json schema sets the description's maxLength at 100.
-    expect([...listing.description].length).toBeLessThanOrEqual(100);
+    // The registry's server.json schema sets the description's maxLength at 100. It is counted here
+    // in UTF-8 bytes, which are never fewer than its characters, so it holds however it is counted.
+    expect(Buffer.byteLength(listing.description, 'utf8')).toBeLessThanOrEqual(100);
   });
 
   it('names one server, over https on a host of the domain its name is under', () => {

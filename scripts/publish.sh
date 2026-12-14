@@ -18,15 +18,23 @@
 #   yet.
 # - It fetches the registry's own publisher into a folder of its own in /tmp. It runs it only if
 #   it's the pinned release, byte for byte, and installs nothing.
-# - Nothing of the caller's environment but PATH and HOME reaches what it runs. The key goes from
-#   its file to the publisher's sign-in alone, and is never printed.
+# - Nothing of the caller's environment but PATH and HOME reaches what it runs, and no function the
+#   caller exported stands in for a command. The key goes from its file to the publisher's sign-in
+#   alone, and is never printed or traced.
 # - It reads the listing back from the registry every 5 seconds, for up to 2 minutes.
 # - It signs out and removes the folder on any exit.
 set -euo pipefail
+# Nothing is traced, whatever the caller's shell turned on, so the key never is.
+set +x
 
 # A token or a key the caller's shell holds stays there: nothing this runs inherits it.
 for each in $(compgen -e); do
   case $each in PATH | HOME) ;; *) export -n "$each" ;; esac
+done
+# A function the caller's shell exported is defined here too, and would run in place of the command
+# it is named for. None is defined by this script yet, so each one now is the caller's.
+for each in $(compgen -A function); do
+  unset -f "$each"
 done
 
 registry=https://registry.modelcontextprotocol.io
@@ -143,10 +151,8 @@ echo "Checked: the public repository's README names the server."
 # The key's proof, asked for as the registry asks: no redirect is followed. Neither half of the key
 # is printed.
 [ -f "$key_file" ] || refuse "the key isn't at $key_file."
-case $(stat -L -c %a "$key_file") in
-  600 | 400) ;;
-  *) refuse "the key's file can be read by others." ;;
-esac
+# Its owner may read it, and no one else may do anything with it.
+[[ $(stat -L -c %a "$key_file") =~ ^[4-7]00$ ]] || refuse "the key's file can be read by others."
 [ "$(openssl pkey -in "$key_file" -text_pub -noout 2> /dev/null | head -n 1)" = "ED25519 Public-Key:" ] ||
   refuse "the key isn't an ed25519 private key."
 half=$(openssl pkey -in "$key_file" -pubout -outform DER | tail -c 32 | base64) ||
