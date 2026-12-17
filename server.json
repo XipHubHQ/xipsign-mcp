@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.xipsign/sign",
+  "title": "XipSign",
+  "description": "See who still has to sign, start an envelope, and get the signed copy.",
+  "version": "1.0.0",
+  "websiteUrl": "https://xipsign.com/?utm_source=mcp-registry&utm_medium=referral&utm_campaign=mcp-registry",
+  "icons": [
+    {
+      "src": "https://xipsign.com/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/XipHubHQ/xipsign-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.xipsign.com/mcp"
+    }
+  ]
+}

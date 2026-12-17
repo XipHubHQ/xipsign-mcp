@@ -1,0 +1,33 @@
+{
+  "name": "xipsign-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "homepage": "https://github.com/XipHubHQ/xipsign-mcp",
+  "bugs": {
+    "url": "https://xipsign.com/contact"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XipHubHQ/xipsign-mcp.git"
+  },
+  "author": {
+    "name": "XipSign",
+    "url": "https://xipsign.com"
+  },
+  "type": "module",
+  "packageManager": "pnpm@10.23.0",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "gates": "sh scripts/gates.sh",
+    "prepare": "node scripts/install-hooks.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}
