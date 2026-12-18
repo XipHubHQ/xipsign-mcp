@@ -3,8 +3,8 @@
  * `scripts/publish.sh`, to the registry's own limits and to this repository.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { read, setting } from './publish-script.js';
 
 /** What the specs read of the listing. */
 interface Listing {
@@ -16,22 +16,9 @@ interface Listing {
   readonly remotes: readonly { readonly type: string; readonly url: string }[];
 }
 
-/** A file of the repository, by its path from the root. */
-function read(path: string): Buffer {
-  return readFileSync(new URL(`../${path}`, import.meta.url));
-}
-
 const bytes = read('server.json');
 const listing = JSON.parse(bytes.toString('utf8')) as Listing;
-const script = read('scripts/publish.sh').toString('utf8');
 const manifest = JSON.parse(read('package.json').toString('utf8')) as { homepage: string };
-
-/** The value the script's one line `<name>=<value>` sets. */
-function setting(name: string): string {
-  const lines = script.split('\n').filter((line) => line.startsWith(`${name}=`));
-  expect(lines, name).toHaveLength(1);
-  return lines[0]!.slice(name.length + 1);
-}
 
 /** The domain a name in the registry is under: its namespace's labels, the other way round. */
 function domainOf(name: string): string {

@@ -1,11 +1,16 @@
 #!/bin/bash
 # Publishes this repository's listing, server.json, in the MCP Registry, as the version it names.
 #
-#   bash scripts/publish.sh <key file>
+#   bash scripts/publish.sh [--check] <key file>
 #
 # Run it from a clone of this repository at the commit to publish, on Linux on x86-64. The key file
-# holds the ed25519 private key, as PEM, whose proof the domain the listing's name is under shows at
+# holds the ed25519 private key, as PEM, whose public half is the proof this script pins: the one
+# line the domain the listing's name is under shows at
 # https://<domain>/.well-known/mcp-registry-auth. Only its owner may read the file.
+#
+# With --check it makes every read the publish makes but one, opening the key, and publishes
+# nothing: it reads the key file's mode and no more, signs in nowhere, and says so when every check
+# has passed. Without it, it publishes.
 #
 # - It sends a copy of the listing, and refuses unless the copy is the listing this script pins,
 #   byte for byte. Every address it checks is read from that copy.
@@ -14,10 +19,12 @@
 #   - the server's protected resource metadata;
 #   - the site and the icons;
 #   - the public repository.
-# - It refuses unless the domain shows the key's proof, and the registry doesn't have this version
-#   yet.
+# - It refuses unless the key's file is there and only its owner can read it, the key's public half
+#   is the proof this script pins (a publish alone, since --check never opens the key), the domain
+#   shows that proof, and the registry doesn't have this version yet.
 # - It fetches the registry's own publisher into a folder of its own in /tmp. It runs it only if
-#   it's the pinned release, byte for byte, and installs nothing.
+#   it's the pinned release, byte for byte, and installs nothing. It has it check the listing, and
+#   with --check it stops there.
 # - Nothing of the caller's environment but PATH and HOME reaches what it runs, and no function the
 #   caller exported stands in for a command. The key goes from its file to the publisher's sign-in
 #   alone, and is never printed or traced.
@@ -44,6 +51,9 @@ registry=https://registry.modelcontextprotocol.io
 root=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 listing=$root/server.json
 listing_sha256=401614007d09fc446d747aaf06995bc7cf65750b4cd22e51f884166bca2e47f9
+# The one line https://xipsign.com/.well-known/mcp-registry-auth shows, which is public: the public
+# half of the key the registry's sign-in is made with.
+proof='v=MCPv1; k=ed25519; p=F9TT2T0IHFhZ8et7DQefoKQR0zM1TKBey11dX1JWJ/o='
 
 publisher_version=v1.8.23
 archive=mcp-publisher_linux_amd64.tar.gz
@@ -55,7 +65,12 @@ refuse() {
   exit 1
 }
 
-[ $# -eq 1 ] || refuse "give the key's file: bash scripts/publish.sh <key file>"
+check=no
+if [ "${1-}" = --check ]; then
+  check=yes
+  shift
+fi
+[ $# -eq 1 ] || refuse "give the key's file: bash scripts/publish.sh [--check] <key file>"
 key_file=$1
 [ "$(uname -s) $(uname -m)" = "Linux x86_64" ] ||
   refuse "the pinned publisher runs on Linux on x86-64, and this is $(uname -s) on $(uname -m)."
@@ -142,20 +157,30 @@ done < <(HOME=$folder jq -r '.icons[]?.src' "$folder/server.json")
 [ "$icons" -gt 0 ] || refuse "the listing has no icon."
 answers 200 "$repository"
 
-# The key's proof, asked for as the registry asks: no redirect is followed. Neither half of the key
-# is printed.
+# The key's file, read by stat alone: it is there, its owner may read it, and no one else may do
+# anything with it.
 [ -f "$key_file" ] || refuse "the key isn't at $key_file."
-# Its owner may read it, and no one else may do anything with it.
 [[ $(stat -L -c %a "$key_file") =~ ^[4-7]00$ ]] || refuse "the key's file can be read by others."
-[ "$(openssl pkey -in "$key_file" -text_pub -noout 2> /dev/null | head -n 1)" = "ED25519 Public-Key:" ] ||
-  refuse "the key isn't an ed25519 private key."
-half=$(openssl pkey -in "$key_file" -pubout -outform DER | tail -c 32 | base64) ||
-  refuse "the key couldn't be read."
+echo "Checked: the key's file is there, and only its owner can read it."
+
+# The key itself is opened for a publish alone. Its public half must be the proof this script pins.
+# Neither half of the key is printed.
+if [ "$check" = no ]; then
+  [ "$(openssl pkey -in "$key_file" -text_pub -noout 2> /dev/null | head -n 1)" = "ED25519 Public-Key:" ] ||
+    refuse "the key isn't an ed25519 private key."
+  half=$(openssl pkey -in "$key_file" -pubout -outform DER | tail -c 32 | base64) ||
+    refuse "the key couldn't be read."
+  [ "v=MCPv1; k=ed25519; p=$half" = "$proof" ] ||
+    refuse "the key's public half isn't the proof this script pins."
+  echo "Checked: the key's public half is the pinned proof."
+fi
+
+# The domain's line, asked for as the registry asks: no redirect is followed.
 seen=$(curl -q -s -m 10 -w ' %{http_code}' -A 'mcp-registry/1.0' -H 'Accept: text/plain' \
   "https://$domain/.well-known/mcp-registry-auth" | tr -d '\r\n' || true)
-[ "$seen" = "v=MCPv1; k=ed25519; p=$half 200" ] ||
-  refuse "$domain doesn't show the key's proof at https://$domain/.well-known/mcp-registry-auth."
-echo "Checked: $domain shows the key's proof."
+[ "$seen" = "$proof 200" ] ||
+  refuse "$domain doesn't show the pinned proof at https://$domain/.well-known/mcp-registry-auth."
+echo "Checked: $domain shows the pinned proof."
 
 got=$(curl -q -s -o /dev/null -m 20 -w '%{http_code}' \
   "$registry/v0.1/servers/$encoded/versions/$encoded_version" || true)
@@ -173,6 +198,11 @@ tar -xzf "$folder/$archive" -C "$folder" mcp-publisher ||
 echo "Checked: the publisher is the registry's own $publisher_version."
 
 publisher validate server.json || refuse "the publisher doesn't take the listing."
+
+if [ "$check" = yes ]; then
+  echo "Checked: every read the publish makes, but the key's contents. Nothing was signed in or published."
+  exit 0
+fi
 
 # The publisher takes the key as 64 hex characters. It goes to the sign-in in its environment
 # alone, never on a command line.
